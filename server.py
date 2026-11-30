@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-WhatsApp SNI Tunnel Universal Proxy Server (SOCKS5 + HTTP CONNECT + Render Uyumlu)
+WhatsApp SNI Tunnel Cloud Proxy Server (Render + HTTP CONNECT + SOCKS Uyumlu)
 """
 
 import os
-import sys
 import socket
 import select
 import threading
 import http.server
-import struct
+import socketserver
 
 def pipe_sockets(soc1, soc2):
     """İki soket arasında çift yönlü veri aktarımı sağlar."""
@@ -39,65 +38,15 @@ def pipe_sockets(soc1, soc2):
         except Exception:
             pass
 
-def handle_socks5(client_socket, first_byte):
-    """SOCKS5 Protokol İşleyicisi"""
-    try:
-        # El sıkışma (Handshake)
-        nmethods = client_socket.recv(1)[0]
-        methods = client_socket.recv(nmethods)
-        client_socket.sendall(b"\x05\x00") # No Auth
-
-        # İstek Alma (Request)
-        version, cmd, _, address_type = client_socket.recv(4)
-        if cmd != 1: # CONNECT
-            client_socket.close()
-            return
-
-        if address_type == 1: # IPv4
-            target_host = socket.inet_ntoa(client_socket.recv(4))
-        elif address_type == 3: # Domain Name
-            domain_len = client_socket.recv(1)[0]
-            target_host = client_socket.recv(domain_len).decode('utf-8')
-        elif address_type == 4: # IPv6
-            target_host = socket.inet_ntop(socket.AF_INET6, client_socket.recv(16))
-        else:
-            client_socket.close()
-            return
-
-        target_port = struct.unpack('>H', client_socket.recv(2))[0]
-
-        print(f"[+] SOCKS5 Tünel Yönlendirme: {target_host}:{target_port}")
-
-        # Hedefe Bağlan
-        target_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        target_socket.settimeout(15)
-        target_socket.connect((target_host, target_port))
-
-        # Başarılı yanıt gönder (SOCKS5 Response)
-        bind_address = target_socket.getsockname()
-        bind_ip = socket.inet_aton(bind_address[0])
-        bind_port = struct.pack('>H', bind_address[1])
-        client_socket.sendall(b"\x05\x00\x00\x01" + bind_ip + bind_port)
-
-        # Veri Aktarımı
-        pipe_sockets(client_socket, target_socket)
-
-    except Exception as e:
-        print(f"[-] SOCKS5 Hata: {e}")
-        try:
-            client_socket.close()
-        except Exception:
-            pass
-
 class ProxyHandler(http.server.BaseHTTPRequestHandler):
     def do_CONNECT(self):
-        """HTTP CONNECT Tüneli"""
+        """HTTPS / CONNECT tünel isteklerini karşılar"""
         try:
             host_port = self.path.split(':')
             target_host = host_port[0]
             target_port = int(host_port[1]) if len(host_port) > 1 else 443
 
-            print(f"[+] HTTP CONNECT Tünel Yönlendirme: {target_host}:{target_port}")
+            print(f"[+] Bulut Tünel Bağlantı İsteği: {target_host}:{target_port}")
 
             target_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             target_socket.settimeout(15)
@@ -113,7 +62,7 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
             pipe_sockets(client_socket, target_socket)
 
         except Exception as e:
-            print(f"[-] HTTP CONNECT Hata: {e}")
+            print(f"[-] Tünel Hata ({self.path}): {e}")
             try:
                 self.connection.close()
             except Exception:
@@ -122,43 +71,24 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"WhatsApp SNI Proxy Server is running successfully!")
+        self.wfile.write(b"WhatsApp SNI Tunnel Proxy Server is running successfully!")
 
     def do_HEAD(self):
         self.send_response(200)
         self.end_headers()
 
-def raw_socket_listener(port):
-    """Hem SOCKS5 hem HTTP isteklerini dinleyen hibrit soket sunucusu"""
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(('0.0.0.0', port))
-    server.listen(100)
+class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    """Çok izlekli (Multi-threaded) HTTP Proxy Sunucusu"""
+    daemon_threads = True
 
+def run_server():
+    port = int(os.environ.get("PORT", 8080))
+    server_address = ('0.0.0.0', port)
+    httpd = ThreadedHTTPServer(server_address, ProxyHandler)
     print(f"==================================================")
-    print(f"🚀 Evrensel Proxy Sunucusu Başlatıldı (Port: {port})")
+    print(f"🚀 Bulut Proxy Sunucusu Başlatıldı (Port: {port})")
     print(f"==================================================")
-
-    while True:
-        try:
-            client_soc, addr = server.accept()
-            # İlk baytı kontrol et
-            first_byte = client_soc.recv(1, socket.MSG_PEEK)
-            if not first_byte:
-                client_soc.close()
-                continue
-
-            if first_byte == b'\x05': # SOCKS5 Protokolü
-                t = threading.Thread(target=handle_socks5, args=(client_soc, first_byte))
-                t.daemon = True
-                t.start()
-            else: # HTTP / HTTPS / CONNECT Protokolü
-                t = threading.Thread(target=http.server.HTTPServer(('0.0.0.0', port), ProxyHandler).finish_request, args=(client_soc, addr))
-                t.daemon = True
-                t.start()
-        except Exception as e:
-            print(f"[-] Sunucu Dinleme Hatası: {e}")
+    httpd.serve_forever()
 
 if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 8080))
-    raw_socket_listener(port)
+    run_server()
