@@ -59,6 +59,10 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"WhatsApp SNI Tunnel Proxy Server is running successfully!")
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
 def run_server():
     port = int(os.environ.get("PORT", 8080))
     server_address = ('0.0.0.0', port)
