@@ -1,0 +1,1 @@
+# Bu sunucu saf Python standart kütüphanesini kullanır (ek bağımlılık gerekmez).
